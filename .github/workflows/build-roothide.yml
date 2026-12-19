@@ -43,7 +43,7 @@ jobs:
             sed -i '' 's|/var/jb||g' "$f"
           done
           sed -i '' 's#^Depends: .*#Depends: libhooker | ellekit | mobilesubstrate, firmware (>= 15.0)#' control
-          sed -i '' 's|^Version: .*|Version: 1.0.0~beta1+zh4|' control
+          sed -i '' 's|^Version: .*|Version: 1.0.0~beta1+zh5|' control
           echo "== control =="; cat control
           echo "== postinst =="; cat layout/DEBIAN/postinst
           echo "== postrm =="; cat layout/DEBIAN/postrm

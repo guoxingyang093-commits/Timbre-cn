@@ -28,12 +28,12 @@ bounce() {
 
 # roothide: libhooker（roothide port）从 jbroot/usr/lib/TweakInject 读插件。
 # 官方流程安装时会自己 mirror 过去，但 mirror 偶尔只带 dylib、漏掉注入名单，
-# 结果就是"插件文件在、没进程加载"。这里补一次，已有文件不动。
+# 或者留着旧版本没换。这里无条件覆盖成这次的版本，再重启音频服务。
 TWEAK_DIR=/usr/lib/TweakInject
 SRC_DIR=/Library/MobileSubstrate/DynamicLibraries
 if [ -d "$TWEAK_DIR" ]; then
 	for f in Timbre.dylib Timbre.plist; do
-		if [ -f "$SRC_DIR/$f" ] && [ ! -f "$TWEAK_DIR/$f" ]; then
+		if [ -f "$SRC_DIR/$f" ]; then
 			cp -f "$SRC_DIR/$f" "$TWEAK_DIR/$f" 2>/dev/null || true
 		fi
 	done
