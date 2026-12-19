@@ -31,11 +31,19 @@ jobs:
       - name: Build rootless package
         run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
       - name: Show what was built
+        # 只是核对用的输出：macOS runner 上没有 dpkg，所以用 ar/file 看，
+        # 这一步失败也不该拦住出包，artifact 照传。
+        continue-on-error: true
         run: |
+          set +e
           ls -l packages/
           for deb in packages/*.deb; do
-            dpkg-deb -f "$deb" Package Version Name Architecture Depends
-            dpkg-deb -c "$deb" | head -30
+            echo "== $deb"
+            file "$deb"
+            ar -t "$deb"
+            ar -p "$deb" control.tar.gz | tar -xzO ./control 2>/dev/null \
+              || ar -p "$deb" control.tar.xz | tar -xJO ./control 2>/dev/null \
+              || true
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
