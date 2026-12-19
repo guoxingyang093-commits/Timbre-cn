@@ -1,0 +1,64 @@
+name: build-roothide
+
+# 出 roothide（隐根）专用安装包。
+#
+# 为什么单独一个流程：roothide 的 jbroot 是随机路径，插件依赖必须写成
+# @loader_path/.jbroot/... 而不是 /var/jb/...，否则注入到系统音频进程
+# （audiomxd）时依赖解析不到，插件装了也不会加载。
+# 这份用 roothide 官方 theos 编，THEOS_PACKAGE_SCHEME=roothide 会自动给出
+# 正确路径。
+#
+# 用法：Actions → build-roothide → Run workflow → Artifacts 里下 Timbre-roothide
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      AUTOEQ_SEARCH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Install roothide theos
+        run: |
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
+          test -d "$HOME/theos/makefiles" && echo "theos ok"
+      - name: Adjust maintainer scripts for roothide paths
+        # roothide 的 bootstrap 以 jbroot 为默认根，脚本里不写 /var/jb 前缀；
+        # sh 用 rootfs 的 /bin/sh（roothide 下 /var/jb/bin/sh 不保证存在）。
+        run: |
+          set -e
+          for f in layout/DEBIAN/postinst layout/DEBIAN/prerm layout/DEBIAN/postrm; do
+            sed -i '' 's|^#!/var/jb/bin/sh|#!/bin/sh|' "$f"
+            sed -i '' 's|/var/jb/||g' "$f"
+          done
+          echo "== postinst =="; cat layout/DEBIAN/postinst
+      - name: Build roothide package
+        run: |
+          export THEOS="$HOME/theos"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide \
+            TARGET=iphone:clang:16.5:15.0
+      - name: Show what was built
+        continue-on-error: true
+        run: |
+          set +e
+          ls -l packages/
+          for deb in packages/*.deb; do
+            echo "== $deb"
+            file "$deb"
+            ar -t "$deb"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Timbre-roothide
+          path: packages/*.deb
+          if-no-files-found: error
