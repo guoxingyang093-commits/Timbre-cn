@@ -1,0 +1,16 @@
+.theos/
+packages/
+obj/
+*.deb
+build/
+tests/build/
+*.gcda
+*.gcno
+*.gcov
+coverage/
+.env
+.DS_Store
+dist/
+.superpowers/
+.build/
+.ci-local/

@@ -1,0 +1,44 @@
+name: build-cn
+
+# 手动出中文版安装包。
+# 用法：仓库页面 → Actions → 左边选「build-cn」→ 右边 Run workflow → 等几分钟
+#      → 这次运行的页面底部 Artifacts 里下载「Timbre-cn」，里面就是 .deb。
+#
+# 这个工作流只做一件事：用 macOS 跑一次 Theos 打包，跳过上游的单元测试与
+# 代码风格检查（中文文案会让那些检查断言失配），所以它只用来出包，不作为
+# 上游 PR 的准入门槛。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      # 与上游 release 相同的口味：带 AutoEq 搜索。
+      AUTOEQ_SEARCH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build rootless package
+        run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
+      - name: Show what was built
+        run: |
+          ls -l packages/
+          for deb in packages/*.deb; do
+            dpkg-deb -f "$deb" Package Version Name Architecture Depends
+            dpkg-deb -c "$deb" | head -30
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Timbre-cn
+          path: packages/*.deb
+          if-no-files-found: error

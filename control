@@ -1,0 +1,14 @@
+Package: com.timbreeq.tweak
+Name: Timbre EQ 中文版
+Version: 1.0.0~beta1+zh1
+Architecture: iphoneos-arm64
+Description: 系统级参数均衡器（全界面简体中文版）。接管音频服务（audiomxd / mediaserverd），所有 App 的声音都会生效。所有设置都在 Timbre App 里；长按桌面图标可以开关均衡器。
+Depends: ellekit | mobilesubstrate, firmware (>= 15.0)
+Conflicts: com.globaleq.tweak
+Replaces: com.globaleq.tweak
+Maintainer: twomee <twomee@users.noreply.github.com>
+Author: twomee <twomee@users.noreply.github.com>
+Section: Tweaks
+Depiction: https://twomee.github.io/depictions/com.timbreeq.tweak/
+Homepage: https://github.com/twomee/Timbre
+Icon: https://raw.githubusercontent.com/twomee/Timbre/main/App/Resources/AppIcon60x60@3x.png

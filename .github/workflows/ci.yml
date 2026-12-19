@@ -1,0 +1,187 @@
+name: ci
+
+# Skipped when a push or PR changes only docs (Markdown, docs/): nothing
+# here builds or tests them, and each run costs about 115 counted minutes
+# (macOS minutes count 10x). The pre-commit hooks still check them locally,
+# security.yml still scans them, and release.yml always runs every job.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+  # release.yml runs these same jobs before it publishes a tag.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - run: ./scripts/lint.sh
+        env:
+          SKIP: swift-format
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Unit tests
+        run: make -C tests run
+      - name: Unit tests under ASan/UBSan
+        run: make -C tests sanitize
+      - name: Coverage gate (Shared/ >= 80%)
+        run: make -C tests coverage MIN_COVERAGE=80
+      # The release workflow's repo-index builder (stdlib only, so the
+      # runner's python3 is enough; dpkg-deb is installed on Ubuntu).
+      - name: Repo index script tests
+        run: python3 -m unittest discover -s tests/python -v
+
+  # The Swift package (TimbreKit): models, parser, curve math over the shared
+  # C engine and Objective-C store. macOS because the store needs Foundation.
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pinned: swift-format output changes between toolchains, so an unpinned
+      # runner default could flip `--strict` lint. The same format output was verified on 26.6 (CI) and local Xcode 27.
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          swift --version
+      - name: Format check
+        run: swift format lint --strict --recursive Package.swift TimbreKit App
+      - name: Tests
+        run: swift test --enable-code-coverage
+      - name: Coverage gate (TimbreKit >= 80%)
+        run: |
+          BIN=$(find .build -path '*.xctest/Contents/MacOS/*' -type f | head -1)
+          PROF=$(swift test --show-codecov-path | xargs dirname)/default.profdata
+          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift \
+            TimbreKit/Sources/TimbreKit/AutoEq/*.swift | tee coverage.txt
+          python3 - <<'PY'
+          import sys
+          total = [l for l in open("coverage.txt") if l.startswith("TOTAL")][0].split()
+          # Columns: regions, missed, cover, functions, missed, cover, lines, missed, cover, ...
+          lines_cover = float(total[9].rstrip("%"))
+          print(f"TimbreKit line coverage: {lines_cover}%")
+          sys.exit(0 if lines_cover >= 80 else 1)
+          PY
+
+  # Release build. macOS on purpose: audiomxd/mediaserverd are arm64e and only
+  # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux
+  # toolchains produce an old-ABI arm64e slice that the daemons refuse to load.
+  build:
+    needs: [lint, test, swift]
+    runs-on: macos-latest
+    env:
+      # The shipped flavour, the owner's AutoEq kill switch: "1" ships AutoEq
+      # search, "0" ships without it (CONTRIBUTING.md). This one line is the
+      # whole change; the Makefile reads it, every check below follows it, and
+      # the other flavour is still built as a check.
+      AUTOEQ_SEARCH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The action is pinned, but it clones Theos (and theos/sdks) at their
+      # default branches at run time: that part of the release build is not
+      # pinned (accepted for 1.0). The action has no commit input; to pin,
+      # clone Theos at a commit into $GITHUB_WORKSPACE/theos before this step
+      # (the action skips its clone when that directory exists).
+      - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
+      - name: Objective-C store tests
+        run: make objc-test
+      # The tweak builds against Theos' 16.5 SDK (public frameworks only); the app
+      # (Swift/SwiftUI, deployment target iOS 15.0) against the runner Xcode's own
+      # iOS SDK (App/Makefile). Print the toolchain so a change is visible here.
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build rootless package
+        run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
+      # Checks the shipped .deb itself, not the staging tree.
+      - name: Extract the package
+        run: |
+          DEB=$(ls packages/*.deb)
+          mkdir -p deb/data
+          (cd deb && ar -x "$GITHUB_WORKSPACE/$DEB")
+          tar -xf deb/data.tar.* -C deb/data
+          tar -tf deb/data.tar.* | sed 's|^\./||' | sort > contents.txt
+      - name: Verify the package contents
+        run: |
+          for f in var/jb/Applications/Timbre.app/Timbre \
+                   var/jb/Applications/Timbre.app/Info.plist \
+                   var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib; do
+            grep -qx "$f" contents.txt || { echo "missing from the .deb: $f"; cat contents.txt; exit 1; }
+          done
+          # The Settings pane is gone (ADR 0004): nothing may install into
+          # PreferenceLoader or PreferenceBundles any more.
+          if grep -E '^var/jb/Library/(PreferenceLoader|PreferenceBundles)/.' contents.txt; then
+            echo "the .deb still ships a Settings pane"; exit 1
+          fi
+      # Code injected into an arm64e process (the dylib into audiomxd /
+      # mediaserverd / SpringBoard) needs a ptrauth-ABI
+      # arm64e slice; dyld silently refuses the old ABI. The app is its own
+      # process and ships arm64 only, so it is the one allow-listed exception.
+      # Every Mach-O is found by magic number, so a new binary is covered
+      # without editing this step; two ship today (the dylib and the app).
+      - name: Verify arm64e slices use the ptrauth ABI
+        run: |
+          python3 scripts/check_arm64e_abi.py --tree deb/data --min-count 2 \
+            --allow-arm64-only var/jb/Applications/Timbre.app/Timbre
+      - name: Verify the app is arm64 only
+        run: test "$(lipo -archs deb/data/var/jb/Applications/Timbre.app/Timbre)" = arm64
+      - name: Verify the app entitlements
+        run: |
+          APP=deb/data/var/jb/Applications/Timbre.app/Timbre
+          ldid -e "$APP" > ent.plist
+          cat ent.plist
+          python3 - <<'PY'
+          import plistlib, re
+          # ldid prints one plist per slice (one today: the app is arm64 only);
+          # every slice must carry exactly these.
+          want = {"platform-application", "com.apple.private.security.no-container",
+                  "com.apple.private.security.no-sandbox"}
+          docs = re.findall(rb"<\?xml.*?</plist>", open("ent.plist", "rb").read(), re.S)
+          assert docs, "no entitlements"
+          for doc in docs:
+              got = plistlib.loads(doc)
+              assert set(got) == want and all(v is True for v in got.values()), got
+          print(f"{len(docs)} slice(s): exactly {sorted(want)}")
+          PY
+      # control is the version's single source (App/Makefile): the app shows
+      # and sends the full version, and Apple's key gets the numeric base.
+      - name: Verify the app version and its AutoEq flavour
+        run: |
+          APP=deb/data/var/jb/Applications/Timbre.app
+          python3 scripts/check_app_version.py "$APP/Info.plist" control
+          scripts/check_autoeq_linkage.sh "$APP/Timbre" "$AUTOEQ_SEARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Timbre-rootless
+          path: packages/*.deb
+          if-no-files-found: error
+      # The other flavour must keep building, so flipping the switch is safe.
+      # Own obj and package dirs, so the uploaded .deb above is untouched.
+      - name: Build the other AUTOEQ_SEARCH flavour
+        run: |
+          OTHER=$((1 - AUTOEQ_SEARCH))
+          make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0 AUTOEQ_SEARCH="$OTHER" \
+            THEOS_OBJ_DIR_NAME="obj-autoeq$OTHER" THEOS_PACKAGE_DIR="$GITHUB_WORKSPACE/variant"
+          mkdir -p variant/data
+          (cd variant && ar -x "$(ls "$GITHUB_WORKSPACE"/variant/*.deb)")
+          tar -xf variant/data.tar.* -C variant/data
+          scripts/check_autoeq_linkage.sh variant/data/var/jb/Applications/Timbre.app/Timbre "$OTHER"
