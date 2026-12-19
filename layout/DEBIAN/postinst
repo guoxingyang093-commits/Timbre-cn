@@ -1,8 +1,33 @@
 #!/var/jb/bin/sh
 # Restart the audio daemons so the tweak is (un)loaded. launchd respawns them;
-# audio drops for about a second. Rootless: /bin/sh does not exist on stock iOS.
-PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
-killall -9 audiomxd mediaserverd >/dev/null 2>&1 || true
+# audio drops for about a second.
+#
+# zh2+: killall is not guaranteed to exist on every jailbreak (it silently
+# disappears on some bootstraps, which left the daemons running with nothing
+# injected). Fall back to launchctl kickstart, which works where killall does
+# not. Rootless: /bin/sh does not exist on stock iOS.
+PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:/usr/local/bin:$PATH"
+
+bounce() {
+	name="$1"
+	restarted=0
+	if command -v killall >/dev/null 2>&1; then
+		if killall -9 "$name" >/dev/null 2>&1; then
+			restarted=1
+		fi
+	fi
+	if [ "$restarted" -eq 0 ] && command -v launchctl >/dev/null 2>&1; then
+		if launchctl kickstart -k "system/com.apple.$name" >/dev/null 2>&1; then
+			restarted=1
+		fi
+	fi
+	if [ "$restarted" -eq 0 ]; then
+		echo "Timbre: 没能重启 $name，重启手机后可生效" >&2
+	fi
+}
+
+bounce audiomxd
+bounce mediaserverd
 
 # Register the app with SpringBoard so its icon appears. uicache exits 0 even
 # when LaunchServices rejects the app and reports that only on stderr, so any

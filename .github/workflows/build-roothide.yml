@@ -32,16 +32,21 @@ jobs:
         run: |
           bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
           test -d "$HOME/theos/makefiles" && echo "theos ok"
-      - name: Adjust maintainer scripts for roothide paths
-        # roothide 的 bootstrap 以 jbroot 为默认根，脚本里不写 /var/jb 前缀；
-        # sh 用 rootfs 的 /bin/sh（roothide 下 /var/jb/bin/sh 不保证存在）。
+      - name: Adjust package for roothide
+        # roothide 的 bootstrap 以 jbroot 为默认根，脚本和 control 里都不写 /var/jb
+        # 前缀；sh 用 rootfs 的 /bin/sh（roothide 下 /var/jb/bin/sh 不保证存在）。
+        # 依赖补上 libhooker：roothide 环境用的是 libhooker 的 roothide port。
         run: |
           set -e
           for f in layout/DEBIAN/postinst layout/DEBIAN/prerm layout/DEBIAN/postrm; do
             sed -i '' 's|^#!/var/jb/bin/sh|#!/bin/sh|' "$f"
-            sed -i '' 's|/var/jb/||g' "$f"
+            sed -i '' 's|/var/jb||g' "$f"
           done
+          sed -i '' 's#^Depends: .*#Depends: libhooker | ellekit | mobilesubstrate, firmware (>= 15.0)#' control
+          sed -i '' 's|^Version: .*|Version: 1.0.0~beta1+zh3|' control
+          echo "== control =="; cat control
           echo "== postinst =="; cat layout/DEBIAN/postinst
+          echo "== postrm =="; cat layout/DEBIAN/postrm
       - name: Build roothide package
         run: |
           export THEOS="$HOME/theos"
